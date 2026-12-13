@@ -23,9 +23,9 @@ header button.on{background:#fff;color:var(--navy)}
 #map{position:absolute;left:0;right:0;bottom:0;top:calc(52px + env(safe-area-inset-top))}
 #panel{position:absolute;left:8px;right:8px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:1000;background:#fff;border-radius:12px;box-shadow:0 2px 14px #0004;max-width:380px;max-height:62vh;display:flex;flex-direction:column}
 .tabs{display:flex;border-bottom:1px solid #ddd}
-.tabs button{flex:1;background:none;border:0;padding:10px 4px;font-size:14px;color:#555;border-bottom:3px solid transparent;min-height:44px}
+.tabs button{flex:1;background:none;border:0;padding:10px 2px;font-size:13.5px;color:#555;border-bottom:3px solid transparent;min-height:44px}
 .tabs button.on{color:var(--navy);font-weight:700;border-color:var(--acc)}
-.tabs .x{flex:0 0 44px}
+.tabs .x{flex:0 0 36px}
 .body{padding:10px 12px;overflow:auto}
 .pane{display:none}.pane.on{display:block}
 .big{font-size:18px;font-weight:700;color:var(--navy)}
@@ -40,6 +40,14 @@ input,select{font-size:16px;width:100%;padding:6px 8px;margin:3px 0;border:1px s
 .msg{font-size:13px;margin-top:4px;color:#444}
 label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{width:auto}
 #panel.min .body{display:none}
+.shp{background:none!important;border:0!important}
+.ship-row{display:flex;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid #eee;cursor:pointer}
+.ship-row .dot{flex:0 0 12px;height:12px;border-radius:3px}
+.ship-row .nm{flex:1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ship-row .sm{font-size:12.5px;color:#555;text-align:right;white-space:nowrap}
+.warn{color:#c4002f;font-weight:700}
+.legend{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:12.5px;color:#444;margin:6px 0}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px}
 .leaflet-control-layers-toggle{width:44px!important;height:44px!important}
 .leaflet-control-layers-expanded{font-size:15px;line-height:2}
 </style>
@@ -58,8 +66,9 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
 <div id="panel">
   <div class="tabs">
     <button data-t="live" class="on">실시간</button>
+    <button data-t="near">주변</button>
     <button data-t="track">항적</button>
-    <button data-t="dist">A→B 거리</button>
+    <button data-t="dist">A→B</button>
     <button data-t="add">기록</button>
     <button data-t="set">설정</button>
     <button class="x" id="fold">▾</button>
@@ -79,6 +88,15 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
       <select id="lEvery"><option value="5">5분마다</option><option value="10" selected>10분마다</option><option value="30">30분마다</option><option value="60">1시간마다</option></select>
       <label class="ck"><input type="checkbox" id="lWake"> 화면 켜둔 채 유지 (기록 끊김 방지)</label>
       <div class="msg" id="lMsg"></div>
+    </div>
+
+    <!-- 주변 선박 -->
+    <div class="pane" id="p-near">
+      <label class="ck"><input type="checkbox" id="nOn"> 주변 선박 표시 (1분마다 갱신)</label>
+      <div class="two"><select id="nR"><option value="10">반경 10NM</option><option value="20" selected>반경 20NM</option><option value="40">반경 40NM</option></select><button class="btn ghost" id="nNow" style="margin-top:3px">지금 갱신</button></div>
+      <div class="msg" id="nMsg">GPS가 켜져 있으면 내 위치, 아니면 지도 가운데 기준입니다. 육상 수신국 범위(연안·항만) 안에서만 보입니다.</div>
+      <div class="legend" id="nLeg"></div>
+      <div id="nList"></div>
     </div>
 
     <!-- 항적 -->
@@ -123,6 +141,10 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
       <input id="sUrl" placeholder="https://script.google.com/macros/s/.../exec">
       <div class="lbl">키 (Code.gs의 KEY)</div>
       <input id="sKey" type="password" placeholder="키">
+      <div class="lbl">AIS 중계 서버 주소 (Cloudflare Worker)</div>
+      <input id="sAis" placeholder="https://shiptrack-ais.내이름.workers.dev">
+      <div class="lbl">AIS 서버 키 (Worker의 APP_KEY)</div>
+      <input id="sAisKey" type="password" placeholder="APP_KEY">
       <button class="btn acc" id="sSave">저장 후 연결 확인</button>
       <div class="msg" id="sMsg"></div>
     </div>
@@ -218,7 +240,7 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
   const pad3 = c => Math.round(c) % 360 + '';
   const crs = c => pad3(c).padStart(3, '0') + '°';
   function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-  const cfg = { url: '', key: '' };
+  const cfg = { url: '', key: '', ais: '', aisKey: '' };
   let queue = [];
   function saveLS(k, v) { try { localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v)); } catch (e) {} }
   async function api(params) {
@@ -310,7 +332,7 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
     const ll = [live.lat, live.lon];
     if (!liveMk) {
       liveCirc = L.circle(ll, { radius: c.accuracy, color: '#1d7cf2', weight: 1, fillOpacity: .12 }).addTo(map);
-      liveMk = L.circleMarker(ll, { radius: 8, color: '#fff', weight: 3, fillColor: '#1d7cf2', fillOpacity: 1 }).addTo(map);
+      liveMk = L.marker(ll, { icon: shipIcon('#e0115f', null, 30, true), zIndexOffset: 1000 }).addTo(map);
       map.setView(ll, 11);
     } else { liveMk.setLatLng(ll); liveCirc.setLatLng(ll).setRadius(c.accuracy); if ($('lFollow').checked) map.panTo(ll); }
     $('lPos').textContent = dm(live.lat, 'N', 'S') + '  ' + dm(live.lon, 'E', 'W');
@@ -326,6 +348,8 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
     if (!prevLive || now - prevLive.t > 60000) prevLive = live;
     $('lSog').textContent = sog !== null ? sog.toFixed(1) + ' kn' : '-';
     $('lCog').textContent = cog !== null ? crs(cog) : '-';
+    live.sog = sog; live.cog = cog;
+    liveMk.setIcon(shipIcon('#e0115f', cog, 30, true));
     autoSend();
   }
   function onErr(e) {
@@ -352,6 +376,124 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
       .then(r => { $('lMsg').textContent = r.ok ? '시트 기록 ✓ ' + fmt(Date.now()) : r.error; });
   }
   $('lSend').addEventListener('change', () => { lastSent = 0; autoSend(); });
+
+  // ---------- 배 모양 아이콘 ----------
+  // 내 배: 자동차운반선(PCTC)을 위에서 본 모양. 선수 쪽에 브리지, 선미 쪽에 연돌.
+  function pctcSvg(rot, px) {
+    const r = rot === null || rot === undefined ? 0 : Math.round(rot);
+    const op = rot === null || rot === undefined ? 0.75 : 1;
+    return '<svg width="' + px + '" height="' + px + '" viewBox="-27 -27 54 54" style="filter:drop-shadow(0 1px 2px rgba(0,0,0,.45));opacity:' + op + '">' +
+      '<g transform="rotate(' + r + ')">' +
+      '<path d="M0,-25 C5.5,-22.5 8,-18 8,-12 L8,22.5 Q8,24 6.5,24 L-6.5,24 Q-8,24 -8,22.5 L-8,-12 C-8,-18 -5.5,-22.5 0,-25 Z" fill="#e0115f" stroke="#fff" stroke-width="1.4"/>' +
+      '<path d="M-5.5,-6 L5.5,-6 M-5.5,2 L5.5,2 M-5.5,10 L5.5,10" stroke="#ffffff55" stroke-width="0.8"/>' +
+      '<rect x="-9.6" y="-16" width="19.2" height="3" rx="1" fill="#fff"/>' +
+      '<rect x="-7" y="-19" width="14" height="6" rx="1.2" fill="#fff"/>' +
+      '<rect x="-5" y="-18" width="10" height="1.6" fill="#0b1f4b"/>' +
+      '<rect x="-2.6" y="15" width="5.2" height="5" rx="1" fill="#0b1f4b" stroke="#fff" stroke-width="0.8"/>' +
+      '</g></svg>';
+  }
+  function shipIcon(color, rot, size, own) {
+    if (own) return L.divIcon({ className: 'shp', iconSize: [48, 48], iconAnchor: [24, 24], html: pctcSvg(rot, 48) });
+    const sz = size || 22;
+    const body = rot === null || rot === undefined
+      ? '<rect x="-5" y="-5" width="10" height="10" transform="rotate(45)" fill="' + color + '" stroke="#fff" stroke-width="1.6"/>'
+      : '<g transform="rotate(' + Math.round(rot) + ')"><path d="M0,-11 C3.5,-6 5,-2 5,3 L5,10 L-5,10 L-5,3 C-5,-2 -3.5,-6 0,-11 Z" fill="' + color + '" stroke="#fff" stroke-width="1.6"/>' +
+        (own ? '<rect x="-3" y="4" width="6" height="4" fill="#fff"/>' : '') + '</g>';
+    return L.divIcon({ className: 'shp', iconSize: [sz, sz], iconAnchor: [sz / 2, sz / 2],
+      html: '<svg width="' + sz + '" height="' + sz + '" viewBox="-13 -13 26 26">' + body + '</svg>' });
+  }
+
+  // ---------- 주변 선박 (AIS) ----------
+  const TYPES = [
+    { k: '화물선', c: '#2e9e4f', f: t => t >= 70 && t <= 79 },
+    { k: '유조선', c: '#d9342b', f: t => t >= 80 && t <= 89 },
+    { k: '여객선', c: '#2f6fdb', f: t => t >= 60 && t <= 69 },
+    { k: '어선', c: '#f08c00', f: t => t === 30 },
+    { k: '예인·작업선', c: '#13a3b5', f: t => [31, 32, 33, 50, 51, 52, 53, 54, 55, 58].includes(t) },
+    { k: '요트·레저', c: '#9b46c9', f: t => t === 36 || t === 37 },
+    { k: '기타·미상', c: '#7b8794', f: () => true }
+  ];
+  const typeOf = t => TYPES.find(x => x.f(Number(t))) ;
+  $('nLeg').innerHTML = TYPES.map(x => '<span><i style="background:' + x.c + '"></i>' + x.k + '</span>').join('');
+  const NAV = { 0: '항해 중', 1: '묘박', 2: '조종불능', 3: '조종제한', 4: '흘수제약', 5: '계류', 6: '좌초', 7: '조업 중', 8: '범주 중' };
+  const near = {}; const nearLayer = L.layerGroup().addTo(map);
+  let nearTimer = null, nearBusy = false;
+  function ref() { if (live) return { lat: live.lat, lon: live.lon, sog: live.sog, cog: live.cog }; const c = map.getCenter(); return { lat: c.lat, lon: ((c.lng + 540) % 360) - 180 }; }
+  function cpa(me, t) { // 평면 근사 CPA/TCPA
+    if (me.sog == null || me.cog == null || t.sog == null || t.cog == null) return null;
+    const k = Math.cos(rad(me.lat));
+    let dl = t.lon - me.lon; if (dl > 180) dl -= 360; if (dl < -180) dl += 360;
+    const px = dl * 60 * k, py = (t.lat - me.lat) * 60;
+    const vx = t.sog * Math.sin(rad(t.cog)) - me.sog * Math.sin(rad(me.cog));
+    const vy = t.sog * Math.cos(rad(t.cog)) - me.sog * Math.cos(rad(me.cog));
+    const v2 = vx * vx + vy * vy;
+    if (v2 < 1e-6) return { cpa: Math.hypot(px, py), tcpa: null };
+    const tc = -(px * vx + py * vy) / v2;
+    if (tc < 0) return { cpa: Math.hypot(px, py), tcpa: null };
+    return { cpa: Math.hypot(px + vx * tc, py + vy * tc), tcpa: tc * 60 };
+  }
+  function drawNear() {
+    nearLayer.clearLayers();
+    const me = ref(), now = Date.now();
+    Object.keys(near).forEach(k => { if (now - near[k].seen > 15 * 60000) delete near[k]; });
+    const list = Object.values(near).filter(x => isFinite(x.lat)).map(x => {
+      x.d = gc(me, x); x.b = gcBrg(me, x); x.c = live ? cpa(me, x) : null; return x;
+    }).sort((a, b) => a.d - b.d);
+    list.forEach(x => {
+      const ty = typeOf(x.type), moving = x.sog != null && x.sog >= 0.5;
+      const rot = x.hdg != null ? x.hdg : (moving && x.cog != null ? x.cog : null);
+      L.marker([x.lat, x.lon], { icon: shipIcon(ty.c, rot, 22) }).bindPopup(popup(x, ty)).addTo(nearLayer);
+    });
+    $('nList').innerHTML = list.slice(0, 40).map(x => {
+      const ty = typeOf(x.type), danger = x.c && x.c.tcpa != null && x.c.cpa < 1 && x.c.tcpa < 30;
+      return '<div class="ship-row" data-m="' + x.mmsi + '"><span class="dot" style="background:' + ty.c + '"></span><span class="nm">' + esc(x.name || 'MMSI ' + x.mmsi) + '</span><span class="sm">' +
+        x.d.toFixed(1) + 'NM ' + crs(x.b) + '<br>' + (x.sog != null ? x.sog.toFixed(1) + 'kn' : '-') +
+        (x.c && x.c.tcpa != null ? ' · <span class="' + (danger ? 'warn' : '') + '">CPA ' + x.c.cpa.toFixed(1) + '/' + Math.round(x.c.tcpa) + '분</span>' : '') + '</span></div>';
+    }).join('') || '<div class="muted">아직 수신된 선박이 없어요.</div>';
+  }
+  function popup(x, ty) {
+    const rows = [
+      ['종류', ty.k + (x.classB ? ' (Class B)' : '')], ['MMSI', x.mmsi], ['호출부호', x.call], ['상태', NAV[x.nav]],
+      ['속력', x.sog != null ? x.sog.toFixed(1) + ' kn' : null], ['침로', x.cog != null ? crs(x.cog) : null], ['선수방위', x.hdg != null ? crs(x.hdg) : null],
+      ['목적지', x.dest], ['길이', x.len ? x.len + ' m' : null],
+      ['거리/방위', isFinite(x.d) ? x.d.toFixed(1) + ' NM / ' + crs(x.b) : null],
+      ['CPA/TCPA', x.c && x.c.tcpa != null ? x.c.cpa.toFixed(2) + ' NM / ' + Math.round(x.c.tcpa) + '분' : null],
+      ['수신', x.t ? String(x.t).slice(11, 19) + ' UTC' : null]
+    ].filter(r => r[1] != null && r[1] !== '');
+    return '<b>' + esc(x.name || '이름 미수신') + '</b><br>' + rows.map(r => esc(r[0]) + ': ' + esc(r[1])).join('<br>');
+  }
+  $('nList').addEventListener('click', e => {
+    const row = e.target.closest('.ship-row'); if (!row) return;
+    const x = near[row.dataset.m]; if (!x) return;
+    $('lFollow').checked = false; map.setView([x.lat, x.lon], Math.max(map.getZoom(), 12));
+    nearLayer.eachLayer(m => { const p = m.getLatLng(); if (p.lat === x.lat && p.lng === x.lon) m.openPopup(); });
+    $('panel').classList.add('min'); $('fold').textContent = '▴';
+  });
+  async function pullNear() {
+    if (nearBusy) return;
+    if (!cfg.ais || !cfg.aisKey) { $('nMsg').textContent = '설정 탭에서 AIS 중계 서버 주소와 키를 넣어 주세요.'; return; }
+    nearBusy = true; $('nMsg').textContent = 'AIS 수신 중… (약 8초)';
+    const me = ref();
+    try {
+      const qs = new URLSearchParams({ k: cfg.aisKey, lat: me.lat.toFixed(4), lon: me.lon.toFixed(4), r: $('nR').value, s: 8 });
+      const res = await fetch(cfg.ais + '/?' + qs.toString());
+      const j = await res.json();
+      if (!j.ok) throw new Error(j.error || 'HTTP ' + res.status);
+      const now = Date.now();
+      j.ships.forEach(x => { near[x.mmsi] = Object.assign(near[x.mmsi] || {}, x, { seen: now }); });
+      (j.static || []).forEach(x => { if (near[x.mmsi]) Object.assign(near[x.mmsi], x); });
+      drawNear();
+      const n = Object.keys(near).length;
+      $('nMsg').textContent = '갱신 ' + fmt(now) + ' · 이번 수신 ' + j.ships.length + '척 · 표시 ' + n + '척' + (n ? '' : ' — 수신국 범위 밖(대양)일 수 있어요');
+    } catch (e) {
+      $('nMsg').textContent = '수신 실패: ' + (e.message || e);
+    } finally { nearBusy = false; }
+  }
+  $('nOn').addEventListener('change', () => {
+    if ($('nOn').checked) { pullNear(); nearTimer = setInterval(pullNear, 60000); }
+    else { clearInterval(nearTimer); nearTimer = null; nearLayer.clearLayers(); $('nList').innerHTML = ''; }
+  });
+  $('nNow').addEventListener('click', pullNear);
 
   // ---------- A→B 거리 ----------
   function setPt(w, lat, lon) {
@@ -422,16 +564,20 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
   // ---------- 시작 ----------
   try {
     cfg.url = localStorage.getItem('shipUrl') || ''; cfg.key = localStorage.getItem('shipKey') || '';
+    cfg.ais = localStorage.getItem('shipAis') || ''; cfg.aisKey = localStorage.getItem('shipAisKey') || '';
     queue = JSON.parse(localStorage.getItem('shipQueue') || '[]') || [];
     const ab = JSON.parse(localStorage.getItem('shipAB') || 'null');
     if (ab) ['aLat', 'aLon', 'bLat', 'bLon', 'spd'].forEach((id, i) => $(id).value = ab[i] || '');
   } catch (e) {}
-  $('sUrl').value = cfg.url; $('sKey').value = cfg.key;
+  $('sUrl').value = cfg.url; $('sKey').value = cfg.key; $('sAis').value = cfg.ais; $('sAisKey').value = cfg.aisKey;
   $('sSave').addEventListener('click', () => {
     cfg.url = $('sUrl').value.trim(); cfg.key = $('sKey').value;
+    cfg.ais = $('sAis').value.trim().replace(/\/+$/, ''); cfg.aisKey = $('sAisKey').value;
+    if (cfg.ais && !/^https:\/\//.test(cfg.ais)) cfg.ais = 'https://' + cfg.ais;
+    saveLS('shipAis', cfg.ais); saveLS('shipAisKey', cfg.aisKey);
     if (cfg.url && !/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(cfg.url)) { $('sMsg').textContent = '주소는 https://script.google.com/... 형식이어야 해요'; return; }
     saveLS('shipUrl', cfg.url); saveLS('shipKey', cfg.key);
-    if (!cfg.url) { $('sMsg').textContent = '저장됨 (시트 연동 꺼짐)'; return; }
+    if (!cfg.url) { $('sMsg').textContent = '저장됨' + (cfg.ais ? ' — 주변 탭에서 AIS를 켜 보세요' : ''); return; }
     $('sMsg').textContent = '연결 확인 중…';
     api({ mode: 'data', days: 1 }).then(r => { $('sMsg').textContent = Array.isArray(r) ? '연결 성공 ✓' : '응답이 이상해요: ' + JSON.stringify(r).slice(0, 80); load(); flush(); })
       .catch(e => { $('sMsg').textContent = '연결 실패: ' + (e.message || e); });
