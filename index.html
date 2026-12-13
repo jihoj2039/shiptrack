@@ -54,7 +54,7 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
 </head>
 <body>
 <header>
-  <b>🛳 My Ship Track <small style="font-weight:400;opacity:.6;font-size:11px">v7</small></b>
+  <b>🛳 My Ship Track <small style="font-weight:400;opacity:.6;font-size:11px">v8</small></b>
   <button data-d="1">1일</button>
   <button data-d="7" class="on">7일</button>
   <button data-d="30">30일</button>
@@ -160,7 +160,7 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 {
-  let days = 7, layer = null, pick = null, watchId = null, live = null, liveMk = null, liveCirc = null, liveHull = null, lastRot = undefined, lastSent = 0, prevLive = null;
+  let days = 7, layer = null, pick = null, watchId = null, live = null, liveMk = null, liveCirc = null, liveHull = null, lastRot = undefined, movingCount = 0, lastSent = 0, prevLive = null;
   const $ = id => document.getElementById(id);
   const map = L.map('map', { worldCopyJump: true }).setView([35, 129], 5);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(map);
@@ -345,13 +345,18 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
     $('lInfo').textContent = '갱신 ' + fmt(now);
     $('lAcc').textContent = '±' + Math.round(c.accuracy) + ' m';
     // 속력·침로: 기기가 주면 그 값, 없으면 직전 점과 비교
+    live.acc = c.accuracy;
     let sog = c.speed != null && !isNaN(c.speed) ? c.speed * 1.943844 : null;
-    let cog = c.heading != null && !isNaN(c.heading) ? c.heading : null;
+    let cog = c.heading != null && !isNaN(c.heading) && sog != null && sog >= 1 ? c.heading : null;
     if (prevLive && (sog === null || cog === null)) {
-      const h = (now - prevLive.t) / 3600000, d = gc(prevLive, live);
-      if (h > 0.005 && d > 0.02) { if (sog === null) sog = d / h; if (cog === null) cog = gcBrg(prevLive, live); }
+      // GPS 흔들림을 이동으로 착각하지 않도록: 오차의 3배(최소 50m) 이상 움직였을 때만 계산
+      const h = (now - prevLive.t) / 3600000, dm_ = gc(prevLive, live) * 1852;
+      const need = Math.max(50, 3 * Math.max(c.accuracy || 0, prevLive.acc || 0));
+      if (h > 0.005 && dm_ > need) { if (sog === null) sog = dm_ / 1852 / h; if (cog === null) cog = gcBrg(prevLive, live); }
+      else if (sog === null && h > 0.005) sog = 0;
     }
     if (!prevLive || now - prevLive.t > 60000) prevLive = live;
+    movingCount = sog != null && sog >= 2 && cog != null ? movingCount + 1 : 0;
     $('lSog').textContent = sog !== null ? sog.toFixed(1) + ' kn' : '-';
     $('lCog').textContent = cog !== null ? crs(cog) : '-';
     live.sog = sog; live.cog = cog;
@@ -387,12 +392,13 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
   const own = { hdg: null, len: 200, beam: 32 };
   try {
     const h = localStorage.getItem('shipHdg'); if (h !== null && h !== '') own.hdg = Number(h);
-    const lc = localStorage.getItem('shipLastCog'); if (lc !== null && lc !== '') own.lastCog = Number(lc);
+    localStorage.removeItem('shipLastCog'); // 이전 버전의 잘못 저장된 방향 삭제
+    const lc = localStorage.getItem('shipLastCog2'); if (lc !== null && lc !== '') own.lastCog = Number(lc);
     own.len = Number(localStorage.getItem('shipLen')) || 200; own.beam = Number(localStorage.getItem('shipBeam')) || 32;
   } catch (e) {}
   function ownRot() {
-    if (live && live.sog != null && live.sog >= 1 && live.cog != null) { // 항해 중 → COG, 기억해 둠
-      if (own.lastCog == null || Math.abs(own.lastCog - live.cog) >= 2) { own.lastCog = Math.round(live.cog); saveLS('shipLastCog', String(own.lastCog)); }
+    if (live && movingCount >= 3 && live.cog != null) { // 2노트 이상으로 연속 3번 → 항해 중으로 보고 COG 사용·기억
+      if (own.lastCog == null || Math.abs(own.lastCog - live.cog) >= 2) { own.lastCog = Math.round(live.cog); saveLS('shipLastCog2', String(own.lastCog)); }
       return live.cog;
     }
     if (own.hdg != null) return own.hdg;          // 직접 맞춘 값
