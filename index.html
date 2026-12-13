@@ -54,7 +54,7 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
 </head>
 <body>
 <header>
-  <b>🛳 My Ship Track</b>
+  <b>🛳 My Ship Track <small style="font-weight:400;opacity:.6;font-size:11px">v5</small></b>
   <button data-d="1">1일</button>
   <button data-d="7" class="on">7일</button>
   <button data-d="30">30일</button>
@@ -600,7 +600,12 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
   load();
   if (queue.length) flush();
   setInterval(load, 5 * 60 * 1000);
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    const hadCtrl = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadCtrl && !reloaded) { reloaded = true; location.reload(); } });
+  }
 }
 </script>
 </body>
