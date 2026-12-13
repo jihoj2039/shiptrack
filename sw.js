@@ -1,5 +1,5 @@
 // 와이파이가 끊겨도 앱 화면과 한 번 본 지도는 열리도록 캐시
-const APP = 'shiptrack-app-v5', TILES = 'shiptrack-tiles-v1', MAX_TILES = 3000;
+const APP = 'shiptrack-app-v7', TILES = 'shiptrack-tiles-v1', MAX_TILES = 3000;
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js'];

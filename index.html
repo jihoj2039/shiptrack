@@ -54,7 +54,7 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
 </head>
 <body>
 <header>
-  <b>🛳 My Ship Track <small style="font-weight:400;opacity:.6;font-size:11px">v5</small></b>
+  <b>🛳 My Ship Track <small style="font-weight:400;opacity:.6;font-size:11px">v7</small></b>
   <button data-d="1">1일</button>
   <button data-d="7" class="on">7일</button>
   <button data-d="30">30일</button>
@@ -87,6 +87,9 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
       <label class="ck"><input type="checkbox" id="lSend"> 시트에 자동 기록</label>
       <select id="lEvery"><option value="5">5분마다</option><option value="10" selected>10분마다</option><option value="30">30분마다</option><option value="60">1시간마다</option></select>
       <label class="ck"><input type="checkbox" id="lWake"> 화면 켜둔 채 유지 (기록 끊김 방지)</label>
+      <div class="muted" style="margin-top:6px">배 방향: 항해 중엔 GPS 침로, 멈추면 마지막으로 움직이던 방향을 자동으로 씁니다. 모르면 동그라미로 표시돼요.</div>
+      <details style="margin-top:4px"><summary class="muted">방향 직접 맞추기 (선택)</summary>
+      <div class="two"><input id="hdgIn" inputmode="numeric" placeholder="예: 305 (비우면 자동)"><button class="btn ghost" id="hdgSet" style="margin-top:3px">적용</button></div></details>
       <div class="msg" id="lMsg"></div>
     </div>
 
@@ -141,6 +144,8 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
       <input id="sUrl" placeholder="https://script.google.com/macros/s/.../exec">
       <div class="lbl">키 (Code.gs의 KEY)</div>
       <input id="sKey" type="password" placeholder="키">
+      <div class="lbl">우리 배 크기 (실제 크기로 그리기)</div>
+      <div class="two"><input id="sLen" inputmode="decimal" placeholder="길이 m (예: 200)"><input id="sBeam" inputmode="decimal" placeholder="폭 m (예: 32)"></div>
       <div class="lbl">AIS 중계 서버 주소 (Cloudflare Worker)</div>
       <input id="sAis" placeholder="https://shiptrack-ais.내이름.workers.dev">
       <div class="lbl">AIS 서버 키 (Worker의 APP_KEY)</div>
@@ -155,7 +160,7 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 {
-  let days = 7, layer = null, pick = null, watchId = null, live = null, liveMk = null, liveCirc = null, lastSent = 0, prevLive = null;
+  let days = 7, layer = null, pick = null, watchId = null, live = null, liveMk = null, liveCirc = null, liveHull = null, lastRot = undefined, lastSent = 0, prevLive = null;
   const $ = id => document.getElementById(id);
   const map = L.map('map', { worldCopyJump: true }).setView([35, 129], 5);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '© OpenStreetMap' }).addTo(map);
@@ -333,6 +338,7 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
     if (!liveMk) {
       liveCirc = L.circle(ll, { radius: c.accuracy, color: '#1d7cf2', weight: 1, fillOpacity: .12 }).addTo(map);
       liveMk = L.marker(ll, { icon: shipIcon('#e0115f', null, 30, true), zIndexOffset: 1000 }).addTo(map);
+      liveHull = L.layerGroup().addTo(map);
       map.setView(ll, 11);
     } else { liveMk.setLatLng(ll); liveCirc.setLatLng(ll).setRadius(c.accuracy); if ($('lFollow').checked) map.panTo(ll); }
     $('lPos').textContent = dm(live.lat, 'N', 'S') + '  ' + dm(live.lon, 'E', 'W');
@@ -349,7 +355,7 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
     $('lSog').textContent = sog !== null ? sog.toFixed(1) + ' kn' : '-';
     $('lCog').textContent = cog !== null ? crs(cog) : '-';
     live.sog = sog; live.cog = cog;
-    liveMk.setIcon(shipIcon('#e0115f', cog, 30, true));
+    drawOwn();
     autoSend();
   }
   function onErr(e) {
@@ -377,6 +383,55 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
   }
   $('lSend').addEventListener('change', () => { lastSent = 0; autoSend(); });
 
+  // ---------- 내 배 표시 (방향 + 실제 크기) ----------
+  const own = { hdg: null, len: 200, beam: 32 };
+  try {
+    const h = localStorage.getItem('shipHdg'); if (h !== null && h !== '') own.hdg = Number(h);
+    const lc = localStorage.getItem('shipLastCog'); if (lc !== null && lc !== '') own.lastCog = Number(lc);
+    own.len = Number(localStorage.getItem('shipLen')) || 200; own.beam = Number(localStorage.getItem('shipBeam')) || 32;
+  } catch (e) {}
+  function ownRot() {
+    if (live && live.sog != null && live.sog >= 1 && live.cog != null) { // 항해 중 → COG, 기억해 둠
+      if (own.lastCog == null || Math.abs(own.lastCog - live.cog) >= 2) { own.lastCog = Math.round(live.cog); saveLS('shipLastCog', String(own.lastCog)); }
+      return live.cog;
+    }
+    if (own.hdg != null) return own.hdg;          // 직접 맞춘 값
+    if (own.lastCog != null) return own.lastCog;  // 멈추기 직전 방향
+    return null;                                  // 모름 → 동그라미
+  }
+  function hullPts(lat, lon, hdg, L_, B) { // 실제 크기 선체 (m → 위경도)
+    const h = rad(hdg), k = 111320, kc = k * Math.cos(rad(lat));
+    const a = L_ / 2, b = B / 2, sh = a - B * 0.9;
+    const shape = [[a, 0], [sh + B * 0.45, b * 0.85], [sh, b], [-a + 2, b], [-a, b - 2], [-a, -b + 2], [-a + 2, -b], [sh, -b], [sh + B * 0.45, -b * 0.85]];
+    return shape.map(([al, ac]) => [lat + (al * Math.cos(h) - ac * Math.sin(h)) / k, lon + (al * Math.sin(h) + ac * Math.cos(h)) / kc]);
+  }
+  function drawOwn() {
+    if (!live || !liveMk) return;
+    const rot = ownRot();
+    const big = map.getZoom() >= 15 && rot != null;
+    liveHull.clearLayers();
+    if (big) {
+      L.polygon(hullPts(live.lat, live.lon, rot, own.len, own.beam), { color: '#fff', weight: 2, fillColor: '#e0115f', fillOpacity: .85 }).addTo(liveHull);
+      // 브리지 (PCTC는 선수 쪽)
+      const a = own.len / 2, br = own.beam * 0.9 + own.len * 0.06;
+      const h = rad(rot), k = 111320, kc = k * Math.cos(rad(live.lat)), b = own.beam / 2 + 1.5;
+      const P = (al, ac) => [live.lat + (al * Math.cos(h) - ac * Math.sin(h)) / k, live.lon + (al * Math.sin(h) + ac * Math.cos(h)) / kc];
+      L.polygon([P(a - br, -b), P(a - br, b), P(a - br - own.len * 0.04, b), P(a - br - own.len * 0.04, -b)], { stroke: false, fillColor: '#fff', fillOpacity: 1 }).addTo(liveHull);
+      L.polygon([P(-a + own.len * 0.1, -own.beam * 0.08), P(-a + own.len * 0.1, own.beam * 0.08), P(-a + own.len * 0.05, own.beam * 0.08), P(-a + own.len * 0.05, -own.beam * 0.08)], { color: '#fff', weight: 1, fillColor: '#0b1f4b', fillOpacity: 1 }).addTo(liveHull);
+    }
+    liveMk.setOpacity(big ? 0 : 1);
+    if (rot !== lastRot) { liveMk.setIcon(shipIcon('#e0115f', rot, 30, true)); lastRot = rot; }
+  }
+  map.on('zoomend', drawOwn);
+  $('hdgIn').value = own.hdg != null ? own.hdg : '';
+  $('hdgSet').addEventListener('click', () => {
+    const v = $('hdgIn').value.trim();
+    if (v === '') { own.hdg = null; try { localStorage.removeItem('shipHdg'); } catch (e) {} drawOwn(); return; }
+    const n = Number(v);
+    if (!isFinite(n) || n < 0 || n >= 360) { $('lMsg').textContent = '0~359 사이로 넣어 주세요'; return; }
+    own.hdg = n; saveLS('shipHdg', String(n)); $('lMsg').textContent = '선수방위 ' + crs(n) + ' 적용'; drawOwn();
+  });
+
   // ---------- 배 모양 아이콘 ----------
   // 내 배: 자동차운반선(PCTC)을 위에서 본 모양. 선수 쪽에 브리지, 선미 쪽에 연돌.
   function pctcSvg(rot, px) {
@@ -393,6 +448,8 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
       '</g></svg>';
   }
   function shipIcon(color, rot, size, own) {
+    if (own && (rot === null || rot === undefined)) return L.divIcon({ className: 'shp', iconSize: [26, 26], iconAnchor: [13, 13],
+      html: '<svg width="26" height="26" viewBox="-13 -13 26 26" style="filter:drop-shadow(0 1px 2px rgba(0,0,0,.45))"><circle r="10" fill="#e0115f" stroke="#fff" stroke-width="2.5"/><circle r="3.5" fill="#fff"/></svg>' });
     if (own) return L.divIcon({ className: 'shp', iconSize: [48, 48], iconAnchor: [24, 24], html: pctcSvg(rot, 48) });
     const sz = size || 22;
     const body = rot === null || rot === undefined
@@ -569,12 +626,16 @@ label.ck{display:flex;align-items:center;gap:8px;margin-top:6px}label.ck input{w
     const ab = JSON.parse(localStorage.getItem('shipAB') || 'null');
     if (ab) ['aLat', 'aLon', 'bLat', 'bLon', 'spd'].forEach((id, i) => $(id).value = ab[i] || '');
   } catch (e) {}
-  $('sUrl').value = cfg.url; $('sKey').value = cfg.key; $('sAis').value = cfg.ais; $('sAisKey').value = cfg.aisKey;
+  $('sUrl').value = cfg.url; $('sKey').value = cfg.key; $('sAis').value = cfg.ais; $('sAisKey').value = cfg.aisKey; $('sLen').value = own.len; $('sBeam').value = own.beam;
   $('sSave').addEventListener('click', () => {
     cfg.url = $('sUrl').value.trim(); cfg.key = $('sKey').value;
     cfg.ais = $('sAis').value.trim().replace(/\/+$/, ''); cfg.aisKey = $('sAisKey').value;
     if (cfg.ais && !/^https:\/\//.test(cfg.ais)) cfg.ais = 'https://' + cfg.ais;
     saveLS('shipAis', cfg.ais); saveLS('shipAisKey', cfg.aisKey);
+    const ln = Number($('sLen').value), bm = Number($('sBeam').value);
+    if (ln >= 10 && ln <= 450) { own.len = ln; saveLS('shipLen', String(ln)); }
+    if (bm >= 3 && bm <= 70) { own.beam = bm; saveLS('shipBeam', String(bm)); }
+    drawOwn();
     if (cfg.url && !/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(cfg.url)) { $('sMsg').textContent = '주소는 https://script.google.com/... 형식이어야 해요'; return; }
     saveLS('shipUrl', cfg.url); saveLS('shipKey', cfg.key);
     if (!cfg.url) { $('sMsg').textContent = '저장됨' + (cfg.ais ? ' — 주변 탭에서 AIS를 켜 보세요' : ''); return; }
